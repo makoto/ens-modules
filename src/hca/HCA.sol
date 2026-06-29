@@ -7,6 +7,7 @@ import { Nexus } from "nexus/Nexus.sol";
 
 import { IHCAFactory } from "./interfaces/IHCAFactory.sol";
 import { IHCARevertNFTSelectors } from "./interfaces/IHCARevertNFTSelectors.sol";
+import { IOwnableValidator } from "./interfaces/IOwnableValidator.sol";
 
 /// @title HCA - Hidden Contract Account
 /// @notice A Nexus-based smart account restricted to a single immutable validator and
@@ -89,6 +90,16 @@ contract HCA is Nexus {
     /// @notice Returns the account implementation ID.
     function accountId() external pure override returns (string memory) {
         return "ens-hca.1.0.0";
+    }
+
+    /// @notice Returns whether `owner` is a current owner of this account.
+    /// @dev Delegates to the account's immutable default validator and is expiration-aware: an
+    /// owner whose expiration has passed returns false. For raw set membership (ignoring
+    /// expiration), query the validator's `isOwner` directly.
+    /// @param owner The address to check for ownership of this account.
+    /// @return True if `owner` is an owner of this account and has not expired.
+    function isOwner(address owner) external view returns (bool) {
+        return IOwnableValidator(_DEFAULT_VALIDATOR).isValidOwner(address(this), owner);
     }
 
     ////////////////////////////////////////////////////////////////////////
