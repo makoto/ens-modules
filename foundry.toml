@@ -20,6 +20,10 @@ verbosity = 3
 # are compatible with 0.8.27, so the whole project builds on this single version.
 solc = "0.8.27"
 auto_detect_solc = false
+# The hand-written Yul proxy sources (src/hca/*.yul) are compiled to init-code constants baked into
+# ProxyLib.sol, so the Solidity build must not try to compile them (Yul mode allows only one input
+# file). Regenerate the constants on demand with the `[profile.yul]` profile + `forge inspect`.
+skip = ["*.yul"]
 #optimizer_runs = 100
 bytecode_hash = 'none'
 #extra_output_files = ["irOptimized"]
@@ -39,6 +43,20 @@ bytecode_hash = 'none'
 # Speed up compilation and tests during development
 [profile.lite]
   optimizer = false
+
+# Used only to regenerate/audit the Yul proxy init-code constants in ProxyLib.sol. The default build
+# skips *.yul (see `skip` above); this profile re-enables them so `forge inspect` can compile a single
+# Yul source, e.g.:
+#   FOUNDRY_PROFILE=yul forge inspect src/hca/HCAProxyInitCode.yul:HCAProxyInitCode bytecode
+[profile.yul]
+  skip = []
+
+[lint]
+# Disable lint-on-build: Foundry 1.5.1's solar linter fails to resolve a
+# modulekit-internal import (`src/external/ERC4337.sol` in UserOpGasLog.sol),
+# which aborts `forge build` even though solc compiles cleanly. Run `forge lint`
+# explicitly if needed.
+lint_on_build = false
 
 [rpc_endpoints]
 local = "http://localhost:8545"

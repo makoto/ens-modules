@@ -100,16 +100,8 @@ contract HCA is Nexus {
     /// Intent). Ensures the account can only be upgraded to the latest implementation registered on
     /// the HCA factory, preventing upgrades to arbitrary or malicious contracts.
     /// @param newImplementation The proposed new implementation address.
-    function _authorizeUpgrade(address newImplementation)
-        internal
-        virtual
-        override
-        onlyEntryPointOrSelf
-    {
-        require(
-            newImplementation == _HCA_FACTORY.getImplementation(),
-            InvalidHCAUpgrade(newImplementation)
-        );
+    function _authorizeUpgrade(address newImplementation) internal virtual override onlyEntryPointOrSelf {
+        require(newImplementation == _HCA_FACTORY.implementation(), InvalidHCAUpgrade(newImplementation));
         super._authorizeUpgrade(newImplementation);
     }
 

@@ -8,9 +8,7 @@ import { HCAModule } from "src/hca-module/HCAModule.sol";
 import { OwnableValidator } from "src/hca-module/base/OwnableValidator.sol";
 import { MockERC20 } from "../../src/mocks/MockERC20.sol";
 
-// The HCA factory is owned by ens-contracts-v2, not this repo, so the integration test drives the
-// account through a local test double that reproduces the factory's CREATE3 deployment flow.
-import { MockHCAFactory } from "./mocks/MockHCAFactory.sol";
+import { HCAFactory } from "src/hca/HCAFactory.sol";
 import { IHCAFactory } from "src/hca/interfaces/IHCAFactory.sol";
 import { IHCAInitDataParser } from "src/hca/interfaces/IHCAInitDataParser.sol";
 
@@ -62,7 +60,7 @@ contract MockExecutor {
 
 contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
     HCAModule internal hcaModule;
-    MockHCAFactory internal factory;
+    HCAFactory internal factory;
     HCA internal hcaImpl;
     address payable internal hcaAccount;
 
@@ -91,22 +89,15 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         executor = new MockExecutor();
 
         // 2. Deploy factory with zero implementation initially
-        factory = new MockHCAFactory(address(0), IHCAInitDataParser(address(hcaModule)), factoryOwner);
+        factory = new HCAFactory(address(0), IHCAInitDataParser(address(hcaModule)), factoryOwner);
 
         // 3. Build template init data (blocks implementation from being used directly)
         OwnableValidator.Owner[] memory templateOwners = new OwnableValidator.Owner[](1);
-        templateOwners[0] =
-            OwnableValidator.Owner({ addr: address(1), expiration: type(uint48).max });
+        templateOwners[0] = OwnableValidator.Owner({ addr: address(1), expiration: type(uint48).max });
         bytes memory initDataTemplate = abi.encode(uint256(1), templateOwners);
 
         // 4. Deploy HCA implementation
-        hcaImpl = new HCA(
-            IHCAFactory(address(factory)),
-            entryPoint,
-            address(hcaModule),
-            address(executor),
-            initDataTemplate
-        );
+        hcaImpl = new HCA(IHCAFactory(address(factory)), entryPoint, address(hcaModule), address(executor), initDataTemplate);
 
         // 5. Set implementation on factory
         vm.prank(factoryOwner);
@@ -129,32 +120,11 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
     // ERC-721/1155 receiver (so this test contract can hold NFTs)
     // ──────────────────────────────────────────────────────────────────────
 
-    function onERC721Received(
-        address,
-        address,
-        uint256,
-        bytes calldata
-    )
-        external
-        pure
-        override
-        returns (bytes4)
-    {
+    function onERC721Received(address, address, uint256, bytes calldata) external pure override returns (bytes4) {
         return IERC721Receiver.onERC721Received.selector;
     }
 
-    function onERC1155Received(
-        address,
-        address,
-        uint256,
-        uint256,
-        bytes calldata
-    )
-        external
-        pure
-        override
-        returns (bytes4)
-    {
+    function onERC1155Received(address, address, uint256, uint256, bytes calldata) external pure override returns (bytes4) {
         return IERC1155Receiver.onERC1155Received.selector;
     }
 
@@ -174,8 +144,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
     }
 
     function supportsInterface(bytes4 interfaceId) external pure override returns (bool) {
-        return interfaceId == type(IERC721Receiver).interfaceId
-            || interfaceId == type(IERC1155Receiver).interfaceId;
+        return interfaceId == type(IERC721Receiver).interfaceId || interfaceId == type(IERC1155Receiver).interfaceId;
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -360,8 +329,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
 
     function test_init_firstOwnerMustBePermanent() public {
         OwnableValidator.Owner[] memory owners = new OwnableValidator.Owner[](1);
-        owners[0] =
-            OwnableValidator.Owner({ addr: owner2, expiration: uint48(block.timestamp + 1 days) });
+        owners[0] = OwnableValidator.Owner({ addr: owner2, expiration: uint48(block.timestamp + 1 days) });
         bytes memory initData = abi.encode(uint256(1), owners);
 
         // CREATE3 wraps inner reverts as DeploymentFailed()
@@ -406,9 +374,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         OwnableValidator.Owner[] memory owners = new OwnableValidator.Owner[](3);
         owners[0] = OwnableValidator.Owner({ addr: owner2, expiration: type(uint48).max });
         owners[1] = OwnableValidator.Owner({ addr: owner1, expiration: type(uint48).max });
-        owners[2] = OwnableValidator.Owner({
-            addr: owner3, expiration: uint48(block.timestamp + 365 days)
-        });
+        owners[2] = OwnableValidator.Owner({ addr: owner3, expiration: uint48(block.timestamp + 365 days) });
         bytes memory initData = abi.encode(uint256(2), owners);
 
         address payable multiAccount = factory.createAccount(initData);
@@ -461,9 +427,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         bytes memory template = abi.encode(uint256(1), owners);
 
         vm.expectRevert(HCA.HCAFactoryCannotBeZero.selector);
-        new HCA(
-            IHCAFactory(address(0)), entryPoint, address(hcaModule), address(executor), template
-        );
+        new HCA(IHCAFactory(address(0)), entryPoint, address(hcaModule), address(executor), template);
     }
 
     function test_fallback_nonNFTSelector_forwards() public {
@@ -551,9 +515,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         toAdd[0] = OwnableValidator.Owner({ addr: owner2, expiration: type(uint48).max });
         address[] memory toRemove = new address[](0);
 
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (2, toAdd, toRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (2, toAdd, toRemove)));
 
         assertEq(hcaModule.thresholds(hcaAccount), 2);
         assertEq(hcaModule.getOwnersCount(hcaAccount), 2);
@@ -572,9 +534,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         OwnableValidator.Owner[] memory noAdd = new OwnableValidator.Owner[](0);
         address[] memory toRemove = new address[](1);
         toRemove[0] = owner2;
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, noAdd, toRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, noAdd, toRemove)));
 
         assertEq(hcaModule.getOwnersCount(hcaAccount), 1);
         assertFalse(hcaModule.isOwner(hcaAccount, owner2));
@@ -588,9 +548,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         toRemove[0] = owner1;
 
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, noAdd, toRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, noAdd, toRemove)));
 
         // State unchanged
         assertEq(hcaModule.getOwnersCount(hcaAccount), 1);
@@ -603,9 +561,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         address[] memory noRemove = new address[](0);
 
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (3, noAdd, noRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (3, noAdd, noRemove)));
 
         // Threshold unchanged
         assertEq(hcaModule.thresholds(hcaAccount), 1);
@@ -616,9 +572,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         address[] memory noRemove = new address[](0);
 
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (0, noAdd, noRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (0, noAdd, noRemove)));
 
         assertEq(hcaModule.thresholds(hcaAccount), 1);
     }
@@ -630,9 +584,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         address[] memory toRemove = new address[](1);
         toRemove[0] = owner1;
 
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, toAdd, toRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, toAdd, toRemove)));
 
         assertEq(hcaModule.getOwnersCount(hcaAccount), 1);
         assertFalse(hcaModule.isOwner(hcaAccount, owner1));
@@ -646,17 +598,13 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         address[] memory noRemove = new address[](0);
 
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, toAdd, noRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (1, toAdd, noRemove)));
     }
 
     function test_updateOwnerExpiration_works() public {
         uint48 newExp = uint48(block.timestamp + 30 days);
 
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateOwnerExpiration, (owner1, newExp))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateOwnerExpiration, (owner1, newExp)));
 
         assertEq(hcaModule.getOwnerExpiration(hcaAccount, owner1), newExp);
         _assertModuleInvariant(hcaAccount);
@@ -667,9 +615,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         uint48 pastExp = uint48(block.timestamp - 1);
 
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateOwnerExpiration, (owner1, pastExp))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateOwnerExpiration, (owner1, pastExp)));
 
         // Expiration unchanged (still permanent)
         assertEq(hcaModule.getOwnerExpiration(hcaAccount, owner1), type(uint48).max);
@@ -677,10 +623,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
 
     function test_updateOwnerExpiration_nonExistentOwner_reverts() public {
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount,
-            abi.encodeCall(OwnableValidator.updateOwnerExpiration, (owner2, type(uint48).max))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateOwnerExpiration, (owner2, type(uint48).max)));
     }
 
     function test_updateConfig_removeOwnerBelowThreshold_reverts() public {
@@ -697,9 +640,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         toRemove[0] = owner2;
 
         vm.expectRevert();
-        _execOnModule(
-            hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (2, noAdd, toRemove))
-        );
+        _execOnModule(hcaAccount, abi.encodeCall(OwnableValidator.updateConfig, (2, noAdd, toRemove)));
 
         // State unchanged
         assertEq(hcaModule.getOwnersCount(hcaAccount), 2);
@@ -716,11 +657,7 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
         HCA(hcaAccount)
             .execute(
                 ModeLib.encodeSimpleSingle(),
-                abi.encodePacked(
-                    address(hcaModule),
-                    uint256(0),
-                    abi.encodeCall(OwnableValidator.updateConfig, (1, noAdd, noRemove))
-                )
+                abi.encodePacked(address(hcaModule), uint256(0), abi.encodeCall(OwnableValidator.updateConfig, (1, noAdd, noRemove)))
             );
     }
 
@@ -730,16 +667,9 @@ contract HCAIntegrationTest is Test, IERC721Receiver, IERC1155Receiver {
 
     function _deployNewHCAImpl() internal returns (HCA) {
         OwnableValidator.Owner[] memory templateOwners = new OwnableValidator.Owner[](1);
-        templateOwners[0] =
-            OwnableValidator.Owner({ addr: address(2), expiration: type(uint48).max });
+        templateOwners[0] = OwnableValidator.Owner({ addr: address(2), expiration: type(uint48).max });
         bytes memory template = abi.encode(uint256(1), templateOwners);
 
-        return new HCA(
-            IHCAFactory(address(factory)),
-            entryPoint,
-            address(hcaModule),
-            address(executor),
-            template
-        );
+        return new HCA(IHCAFactory(address(factory)), entryPoint, address(hcaModule), address(executor), template);
     }
 }
