@@ -10,7 +10,6 @@ import { EnumerableSet } from "@erc7579/enumerablemap4337/EnumerableSet4337.sol"
 import {
     MODULE_TYPE_STATELESS_VALIDATOR as TYPE_STATELESS_VALIDATOR
 } from "modulekit/module-bases/utils/ERC7579Constants.sol";
-import { OwnerExpirationLib } from "./lib/OwnerExpirationLib.sol";
 
 /**
  * @title OwnerableValidator
@@ -50,9 +49,7 @@ import { OwnerExpirationLib } from "./lib/OwnerExpirationLib.sol";
  */
 contract OwnableValidator is ERC7579ValidatorBase {
     using LibSort for *;
-    using EnumerableSet for EnumerableSet.Bytes32Set;
-    using OwnerExpirationLib for bytes32;
-    using OwnerExpirationLib for address;
+    using EnumerableSet for EnumerableSet.AddressSet;
 
     /* //////////////////////////////////////////////////////////////////////////
                                      CONSTANTS
@@ -173,14 +170,21 @@ contract OwnableValidator is ERC7579ValidatorBase {
     //////////////////////////////////////////////////////////////////////////*/
 
     /**
-     * @dev Stores packed owner data (address + expiration) for all accounts
-     *      Uses EnumerableSet.Bytes32Set where each bytes32 element contains:
-     *      - bits 256-97: owner address (160 bits)
-     *      - bits 96-49: expiration timestamp (48 bits)
-     *      - bits 48-1: unused (48 bits)
-     *      The set is namespaced per account address for efficient per-account iteration
+     * @dev Set of owner addresses for all accounts, namespaced per account for efficient
+     *      per-account iteration and O(1) membership checks. Each owner's expiration is stored
+     *      separately in `ownerExpiration` (see below).
      */
-    EnumerableSet.Bytes32Set owners;
+    EnumerableSet.AddressSet owners;
+
+    /**
+     * @notice Each owner's expiration timestamp, namespaced per account.
+     * @dev Source of truth for expiration. A non-zero value means the address is a current owner
+     *      (real owners always store expiration > 0: type(uint48).max for permanent, otherwise
+     *      strictly in the future), kept in sync with the `owners` address set. Decoupling
+     *      expiration from set membership lets ownership/expiration queries resolve in O(1) without
+     *      loading the whole set, and makes updateOwnerExpiration a single in-place SSTORE.
+     */
+    mapping(address account => mapping(address owner => uint48 expiration)) internal ownerExpiration;
 
     /**
      * @notice Maps each account to its required signature threshold
@@ -288,27 +292,6 @@ contract OwnableValidator is ERC7579ValidatorBase {
      * times
      *             This is acceptable since MAX_OWNERS is capped at 32
      */
-    function _findOwnerElement(
-        address account,
-        address owner
-    )
-        internal
-        view
-        returns (bool found, bytes32 element)
-    {
-        bytes32[] memory values = owners.values(account);
-
-        // Linear search through all packed owner elements
-        for (uint256 i = 0; i < values.length; i++) {
-            address ownerAddr = values[i].unpackOwner();
-            if (ownerAddr == owner) {
-                return (true, values[i]);
-            }
-        }
-
-        return (false, bytes32(0));
-    }
-
     /**
      * @dev Checks if an owner is valid (exists and not expired) for an account
      * @param account The account to check ownership for
@@ -323,14 +306,10 @@ contract OwnableValidator is ERC7579ValidatorBase {
      * timestamp.
      */
     function _isOwnerValid(address account, address owner) internal view returns (bool) {
-        (bool found, bytes32 element) = _findOwnerElement(account, owner);
-        if (!found) return false;
-
-        (, uint48 expiration) = element.unpackOwnerAndExpiration();
-
-        // Owner is valid if current time is at or before expiration timestamp
-        // At exactly expiration timestamp, owner is still valid
-        // type(uint48).max represents permanent ownership (expires at end of representable time)
+        // Single SLOAD: 0 means not an owner; otherwise valid iff current time is at or before
+        // expiration. type(uint48).max represents permanent ownership.
+        uint48 expiration = ownerExpiration[account][owner];
+        if (expiration == 0) return false;
         return block.timestamp <= expiration;
     }
 
@@ -359,11 +338,11 @@ contract OwnableValidator is ERC7579ValidatorBase {
                 revert ExpirationInPast(newOwners[i].expiration);
             }
 
-            // Pack owner address and expiration into a single bytes32 for storage efficiency
-            bytes32 element = newOwners[i].addr.toSetElement(newOwners[i].expiration);
+            // Record the expiration (source of truth) and add the address to the membership set
+            ownerExpiration[account][newOwners[i].addr] = newOwners[i].expiration;
 
             // Only emit event if owner was actually added (not already present)
-            if (owners.add(account, element)) emit OwnerAdded(account, newOwners[i].addr);
+            if (owners.add(account, newOwners[i].addr)) emit OwnerAdded(account, newOwners[i].addr);
         }
     }
 
@@ -377,11 +356,9 @@ contract OwnableValidator is ERC7579ValidatorBase {
      */
     function _removeOwners(address account, address[] memory ownersToRemove) internal {
         for (uint256 i = 0; i < ownersToRemove.length; i++) {
-            // Must find the packed element first since set stores bytes32, not addresses
-            (bool found, bytes32 element) = _findOwnerElement(account, ownersToRemove[i]);
-
-            // Only emit event if owner existed and was successfully removed
-            if (found && owners.remove(account, element)) {
+            // O(1) removal: the set stores addresses directly
+            if (owners.remove(account, ownersToRemove[i])) {
+                delete ownerExpiration[account][ownersToRemove[i]];
                 emit OwnerRemoved(account, ownersToRemove[i]);
             }
         }
@@ -460,9 +437,8 @@ contract OwnableValidator is ERC7579ValidatorBase {
      */
     function updateOwnerExpiration(address owner, uint48 newExpiration) public moduleIsInitialized {
         address account = msg.sender;
-        (bool found, bytes32 oldElement) = _findOwnerElement(account, owner);
 
-        require(found, OwnerNotFound(account, owner));
+        require(owners.contains(account, owner), OwnerNotFound(account, owner));
 
         // Validate new expiration is either permanent (type(uint48).max) or in the future
         // This prevents setting an expiration in the past which would immediately invalidate the
@@ -471,11 +447,8 @@ contract OwnableValidator is ERC7579ValidatorBase {
             revert ExpirationInPast(newExpiration);
         }
 
-        // Must remove and re-add because EnumerableSet stores elements as unique bytes32 values
-        // Changing expiration creates a different bytes32, so we can't modify in-place
-        owners.remove(account, oldElement);
-        bytes32 newElement = owner.toSetElement(newExpiration);
-        owners.add(account, newElement);
+        // Expiration is decoupled from set membership, so this is a single in-place update
+        ownerExpiration[account][owner] = newExpiration;
 
         emit OwnerExpirationUpdated(account, owner, newExpiration);
     }
@@ -562,13 +535,12 @@ contract OwnableValidator is ERC7579ValidatorBase {
      * @custom:gas O(n) where n is number of owners. Loads all owner data from storage.
      */
     function getOwners(address account) public view returns (Owner[] memory ownersArray) {
-        bytes32[] memory elements = owners.values(account);
-        ownersArray = new Owner[](elements.length);
+        address[] memory addrs = owners.values(account);
+        ownersArray = new Owner[](addrs.length);
 
-        // Unpack each bytes32 element into an Owner struct
-        for (uint256 i = 0; i < elements.length; i++) {
-            (address ownerAddr, uint48 expiration) = elements[i].unpackOwnerAndExpiration();
-            ownersArray[i] = Owner(ownerAddr, expiration);
+        // Pair each owner address with its expiration from the cache
+        for (uint256 i = 0; i < addrs.length; i++) {
+            ownersArray[i] = Owner(addrs[i], ownerExpiration[account][addrs[i]]);
         }
     }
 
@@ -582,8 +554,7 @@ contract OwnableValidator is ERC7579ValidatorBase {
      *      check getOwnerExpiration and compare with block.timestamp
      */
     function isOwner(address account, address owner) public view returns (bool) {
-        (bool found,) = _findOwnerElement(account, owner);
-        return found;
+        return owners.contains(account, owner);
     }
 
     /**
@@ -619,10 +590,7 @@ contract OwnableValidator is ERC7579ValidatorBase {
      *      Callers should use isOwner to check existence first if needed.
      */
     function getOwnerExpiration(address account, address owner) public view returns (uint48) {
-        (bool found, bytes32 element) = _findOwnerElement(account, owner);
-        if (!found) return 0;
-        (, uint48 expiration) = element.unpackOwnerAndExpiration();
-        return expiration;
+        return ownerExpiration[account][owner];
     }
 
     /* //////////////////////////////////////////////////////////////////////////
