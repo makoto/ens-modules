@@ -5,6 +5,7 @@ import { IValidator } from "nexus/interfaces/modules/IValidator.sol";
 import { Initializable } from "nexus/lib/Initializable.sol";
 import { Nexus } from "nexus/Nexus.sol";
 
+import { IHCA } from "./interfaces/IHCA.sol";
 import { IHCAFactory } from "./interfaces/IHCAFactory.sol";
 import { IHCARevertNFTSelectors } from "./interfaces/IHCARevertNFTSelectors.sol";
 import { IOwnableValidator } from "./interfaces/IOwnableValidator.sol";
@@ -13,7 +14,7 @@ import { IOwnableValidator } from "./interfaces/IOwnableValidator.sol";
 /// @notice A Nexus-based smart account restricted to a single immutable validator and
 /// factory-approved upgrades. Modules cannot be uninstalled once configured, enforcing a
 /// locked-down account model for Hidden Contract Accounts.
-contract HCA is Nexus {
+contract HCA is Nexus, IHCA {
     /// @notice The factory that deployed this account, used to authorize upgrades.
     IHCAFactory private immutable _HCA_FACTORY;
 
@@ -98,7 +99,7 @@ contract HCA is Nexus {
     /// expiration), query the validator's `isOwner` directly.
     /// @param owner The address to check for ownership of this account.
     /// @return True if `owner` is an owner of this account and has not expired.
-    function isOwner(address owner) external view returns (bool) {
+    function isOwner(address owner) external view override returns (bool) {
         return IOwnableValidator(_DEFAULT_VALIDATOR).isValidOwner(address(this), owner);
     }
 
